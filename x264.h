@@ -222,6 +222,8 @@ typedef struct x264_nal_t
 #define X264_B_ADAPT_NONE            0
 #define X264_B_ADAPT_FAST            1
 #define X264_B_ADAPT_TRELLIS         2
+#define X264_B_ADAPT_AUTO            3
+#define X264_B_ADAPT_MULTI_BREF      4
 #define X264_WEIGHTP_NONE            0
 #define X264_WEIGHTP_SIMPLE          1
 #define X264_WEIGHTP_SMART           2

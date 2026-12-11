@@ -690,7 +690,9 @@ static void help( x264_param_t *defaults, int longhelp )
         "                                  Higher values may lower threading efficiency.\n"
         "                                  - 0: Disabled\n"
         "                                  - 1: Fast\n"
-        "                                  - 2: Optimal (slow with high --bframes)\n", defaults->i_bframe_adaptive );
+        "                                  - 2: Optimal (slow with high --bframes)\n"
+        "                                  - 3: Optimal with adaptive B-pyramid placement\n"
+        "                                  - 4: Dynamic multi B-pyramid\n", defaults->i_bframe_adaptive );
     H2( "      --b-bias <integer>      Influences how often B-frames are used [%d]\n", defaults->i_bframe_bias );
     H1( "      --b-pyramid <string>    Keep some B-frames as references [%s]\n"
         "                                  - none: Disabled\n"

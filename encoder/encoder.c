@@ -1045,6 +1045,7 @@ static int validate_parameters( x264_t *h, int b_open )
     if( h->param.b_bluray_compat )
     {
         h->param.i_bframe_pyramid = X264_MIN( X264_B_PYRAMID_STRICT, h->param.i_bframe_pyramid );
+        h->param.i_bframe_adaptive = X264_MIN( X264_B_ADAPT_AUTO, h->param.i_bframe_adaptive);
         h->param.i_bframe = X264_MIN( h->param.i_bframe, 3 );
         h->param.b_aud = 1;
         h->param.i_nal_hrd = X264_MAX( h->param.i_nal_hrd, X264_NAL_HRD_VBR );
@@ -1076,10 +1077,15 @@ static int validate_parameters( x264_t *h, int b_open )
     if( h->param.i_bframe <= 1 )
         h->param.i_bframe_pyramid = X264_B_PYRAMID_NONE;
     h->param.i_bframe_pyramid = x264_clip3( h->param.i_bframe_pyramid, X264_B_PYRAMID_NONE, X264_B_PYRAMID_NORMAL );
-    h->param.i_bframe_adaptive = x264_clip3( h->param.i_bframe_adaptive, X264_B_ADAPT_NONE, X264_B_ADAPT_TRELLIS );
+    h->param.i_bframe_adaptive = x264_clip3( h->param.i_bframe_adaptive, X264_B_ADAPT_NONE, X264_B_ADAPT_MULTI_BREF );
+    if (h->param.i_bframe_adaptive == X264_B_ADAPT_MULTI_BREF && h->param.i_bframe_pyramid != X264_B_PYRAMID_NORMAL)
+        h->param.i_bframe_adaptive = X264_B_ADAPT_AUTO;
+    if (h->param.i_bframe_adaptive == X264_B_ADAPT_AUTO && h->param.i_bframe_pyramid == X264_B_PYRAMID_NONE)
+        h->param.i_bframe_adaptive = X264_B_ADAPT_TRELLIS;
     if( !h->param.i_bframe )
     {
         h->param.i_bframe_adaptive = X264_B_ADAPT_NONE;
+        h->param.i_bframe_pyramid = X264_B_PYRAMID_NONE;
         h->param.analyse.i_direct_mv_pred = 0;
         h->param.analyse.b_weighted_bipred = 0;
         h->param.b_open_gop = 0;
@@ -1281,7 +1287,7 @@ static int validate_parameters( x264_t *h, int b_open )
              * try to guess at this sort of case.
              *
              * Tuned by a little bit of real encoding with the various presets. */
-            int badapt = h->param.i_bframe_adaptive == X264_B_ADAPT_TRELLIS;
+            int badapt = h->param.i_bframe_adaptive >= X264_B_ADAPT_TRELLIS;
             int subme = X264_MIN( h->param.analyse.i_subpel_refine / 3, 3 ) + (h->param.analyse.i_subpel_refine > 1);
             int bframes = X264_MIN( (h->param.i_bframe - 1) / 3, 3 );
 
@@ -1600,7 +1606,7 @@ x264_t *x264_encoder_open( x264_param_t *param, void *api )
     h->mb.b_adaptive_mbaff = PARAM_INTERLACED && h->param.analyse.i_subpel_refine;
 
     /* Init frames. */
-    if( h->param.i_bframe_adaptive == X264_B_ADAPT_TRELLIS && !h->param.rc.b_stat_read )
+    if( h->param.i_bframe_adaptive >= X264_B_ADAPT_TRELLIS && !h->param.rc.b_stat_read )
         h->frames.i_delay = X264_MAX(h->param.i_bframe,3)*4;
     else
         h->frames.i_delay = h->param.i_bframe;
