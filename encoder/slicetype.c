@@ -1140,7 +1140,28 @@ static void macroblock_tree( x264_t *h, x264_mb_analysis_t *a, x264_frame_t **fr
         slicetype_frame_cost( h, a, frames, cur_nonb, last_nonb, last_nonb );
         memset( frames[cur_nonb]->i_propagate_cost, 0, h->mb.i_mb_count * sizeof(uint16_t) );
         bframes = last_nonb - cur_nonb - 1;
-        if (h->param.i_bframe_adaptive == X264_B_ADAPT_MULTI_BREF && bframes > 2)
+        if( h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && bframes == 7 )
+        {
+            slicetype_frame_cost(h, a, frames, cur_nonb, last_nonb, cur_nonb + 4);
+            memset(frames[cur_nonb + 4]->i_propagate_cost, 0, h->mb.i_mb_count * sizeof(uint16_t));
+            slicetype_frame_cost(h, a, frames, cur_nonb + 4, last_nonb, cur_nonb + 6);
+            memset(frames[cur_nonb + 6]->i_propagate_cost, 0, h->mb.i_mb_count * sizeof(uint16_t));
+            slicetype_frame_cost(h, a, frames, cur_nonb + 6, last_nonb, cur_nonb + 7);
+            macroblock_tree_propagate(h, frames, average_duration, cur_nonb + 6, last_nonb, cur_nonb + 7, 0);
+            slicetype_frame_cost(h, a, frames, cur_nonb + 4, cur_nonb + 6, cur_nonb + 5);
+            macroblock_tree_propagate(h, frames, average_duration, cur_nonb + 4, cur_nonb + 6, cur_nonb + 5, 0);
+            macroblock_tree_propagate(h, frames, average_duration, cur_nonb + 4, last_nonb, cur_nonb + 6, 1);
+            slicetype_frame_cost(h, a, frames, cur_nonb, cur_nonb + 4, cur_nonb + 2);
+            memset(frames[cur_nonb + 2]->i_propagate_cost, 0, h->mb.i_mb_count * sizeof(uint16_t));
+            slicetype_frame_cost(h, a, frames, cur_nonb + 2, cur_nonb + 4, cur_nonb + 3);
+            macroblock_tree_propagate(h, frames, average_duration, cur_nonb + 2, cur_nonb + 4, cur_nonb + 3, 0);
+            slicetype_frame_cost(h, a, frames, cur_nonb, cur_nonb + 2, cur_nonb + 1);
+            macroblock_tree_propagate(h, frames, average_duration, cur_nonb, cur_nonb + 2, cur_nonb + 1, 0);
+            macroblock_tree_propagate(h, frames, average_duration, cur_nonb, cur_nonb + 4, cur_nonb + 2, 1);
+            macroblock_tree_propagate(h, frames, average_duration, cur_nonb, last_nonb, cur_nonb + 4, 1);
+            i = cur_nonb;
+        }
+        else if (h->param.i_bframe_adaptive == X264_B_ADAPT_MULTI_BREF && bframes > 2)
         {
             int bref[X264_BFRAME_MAX + 1];
             int n_brefs = 0;
@@ -1240,19 +1261,28 @@ static void macroblock_tree( x264_t *h, x264_mb_analysis_t *a, x264_frame_t **fr
     macroblock_tree_finish( h, frames[last_nonb], average_duration, last_nonb );
     if (h->param.i_bframe_pyramid && bframes > 1 && !h->param.rc.i_vbv_buffer_size && (h->param.i_bframe_adaptive != X264_B_ADAPT_MULTI_BREF || bframes < 3))
     {
-        int middle = last_nonb + (bframes + 1) / 2;
-        if (h->param.i_bframe_adaptive >= X264_B_ADAPT_AUTO)
+        if ( h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && bframes == 7 )
         {
-            middle = -1;
-            for (int j = last_nonb + 1; j < last_nonb + bframes + 1; j++)
-                if (frames[j]->i_type == X264_TYPE_BREF)
-                {
-                    middle = j;
-                    break;
-                }
+            macroblock_tree_finish(h, frames[last_nonb + 6], average_duration, 0);
+            macroblock_tree_finish(h, frames[last_nonb + 2], average_duration, 0);
+            macroblock_tree_finish(h, frames[last_nonb + 4], average_duration, 0);
         }
-        if (middle >= 0)
-            macroblock_tree_finish(h, frames[middle], average_duration, 0);
+        else
+        {
+            int middle = last_nonb + (bframes + 1) / 2;
+            if (h->param.i_bframe_adaptive >= X264_B_ADAPT_AUTO)
+            {
+                middle = -1;
+                for (int j = last_nonb + 1; j < last_nonb + bframes + 1; j++)
+                    if (frames[j]->i_type == X264_TYPE_BREF)
+                    {
+                        middle = j;
+                        break;
+                    }
+            }
+            if (middle >= 0)
+                macroblock_tree_finish(h, frames[middle], average_duration, 0);
+        }
     }
 }
 
@@ -1353,7 +1383,25 @@ static void vbv_lookahead( x264_t *h, x264_mb_analysis_t *a, x264_frame_t **fram
             idx++;
         }
         /* Handle the B-frames: coded order */
-        if (h->param.i_bframe_adaptive == X264_B_ADAPT_MULTI_BREF && cur_nonb - last_nonb > 3)
+        if (h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && cur_nonb - last_nonb == 8)
+        {
+            x264_frame_t* plan = frames[next_nonb];
+            vbv_plan_bframe(h, a, frames, plan, &idx, last_nonb, cur_nonb, last_nonb + 4, X264_TYPE_BREF, &prev_frame, &prev_frame_idx);
+            vbv_plan_bframe(h, a, frames, plan, &idx, last_nonb, last_nonb + 4, last_nonb + 2, X264_TYPE_BREF, &prev_frame, &prev_frame_idx);
+            vbv_plan_bframe(h, a, frames, plan, &idx, last_nonb, last_nonb + 2, last_nonb + 1, X264_TYPE_B, &prev_frame, &prev_frame_idx);
+            vbv_plan_bframe(h, a, frames, plan, &idx, last_nonb + 2, last_nonb + 4, last_nonb + 3, X264_TYPE_B, &prev_frame, &prev_frame_idx);
+            vbv_plan_bframe(h, a, frames, plan, &idx, last_nonb + 4, cur_nonb, last_nonb + 6, X264_TYPE_BREF, &prev_frame, &prev_frame_idx);
+            vbv_plan_bframe(h, a, frames, plan, &idx, last_nonb + 4, last_nonb + 6, last_nonb + 5, X264_TYPE_B, &prev_frame, &prev_frame_idx);
+            vbv_plan_bframe(h, a, frames, plan, &idx, last_nonb + 6, cur_nonb, last_nonb + 7, X264_TYPE_B, &prev_frame, &prev_frame_idx);
+        }
+        else if (h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && cur_nonb - last_nonb == 4)
+        {
+            x264_frame_t* plan = frames[next_nonb];
+            vbv_plan_bframe(h, a, frames, plan, &idx, last_nonb, cur_nonb, last_nonb + 2, X264_TYPE_BREF, &prev_frame, &prev_frame_idx);
+            vbv_plan_bframe(h, a, frames, plan, &idx, last_nonb, last_nonb + 2, last_nonb + 1, X264_TYPE_B, &prev_frame, &prev_frame_idx);
+            vbv_plan_bframe(h, a, frames, plan, &idx, last_nonb + 2, cur_nonb, last_nonb + 3, X264_TYPE_B, &prev_frame, &prev_frame_idx);
+        }
+        else if (h->param.i_bframe_adaptive == X264_B_ADAPT_MULTI_BREF && cur_nonb - last_nonb > 3)
         {
             int next_b = last_nonb + 1;
             int left_ref = last_nonb;
@@ -1568,6 +1616,16 @@ static uint64_t slicetype_path_cost( x264_t *h, x264_mb_analysis_t *a, x264_fram
 
         if( h->param.i_bframe_pyramid && next_nonb - cur_nonb > 2 )
         {
+            if (h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && next_nonb - cur_nonb == 8)
+            {
+                cost += slicetype_frame_cost(h, a, frames, cur_nonb, next_nonb, cur_nonb + 4);
+                cost += slicetype_frame_cost(h, a, frames, cur_nonb, cur_nonb + 4, cur_nonb + 2);
+                cost += slicetype_frame_cost(h, a, frames, cur_nonb, cur_nonb + 2, cur_nonb + 1);
+                cost += slicetype_frame_cost(h, a, frames, cur_nonb + 2, cur_nonb + 4, cur_nonb + 3);
+                cost += slicetype_frame_cost(h, a, frames, cur_nonb + 4, next_nonb, cur_nonb + 6);
+                cost += slicetype_frame_cost(h, a, frames, cur_nonb + 4, cur_nonb + 6, cur_nonb + 5);
+                cost += slicetype_frame_cost(h, a, frames, cur_nonb + 6, next_nonb, cur_nonb + 7);
+            }
             if (h->param.i_bframe_adaptive == X264_B_ADAPT_MULTI_BREF && next_nonb - cur_nonb > 3)
             {
                 uint64_t group_cost = slicetype_multibref_path_cost(h, a, frames, path, cur_nonb, next_nonb, threshold - cost);
@@ -1682,6 +1740,9 @@ static void slicetype_path( x264_t *h, x264_mb_analysis_t *a, x264_frame_t **fra
                 idx ^= 1;
             }
         }
+
+        if (h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS)
+            path *= 2;
     }
 
     /* Store the best path. */
@@ -1970,6 +2031,12 @@ void x264_slicetype_analyse( x264_t *h, int intra_minigop )
             }
         }
 
+        if (h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && num_analysed_frames < num_bframes + 1 && num_analysed_frames != 4 && num_analysed_frames > 2)
+        {
+            num_analysed_frames = num_analysed_frames > 4 ? 4 : 2;
+            frames[num_analysed_frames]->i_type = X264_TYPE_P;
+        }
+
         reset_start = keyframe ? 1 : X264_MIN( num_bframes+2, num_analysed_frames+1 );
     }
     else
@@ -2124,8 +2191,8 @@ void x264_slicetype_decide( x264_t *h )
         }
         /* pyramid with multiple B-refs needs a big enough dpb that the preceding P-frame stays available.
            smaller dpb could be supported by smart enough use of mmco, but it's easier just to forbid it. */
-        else if( frm->i_type == X264_TYPE_BREF && h->param.i_bframe_pyramid == X264_B_PYRAMID_NORMAL &&
-            brefs && h->param.i_frame_reference <= (brefs+3) )
+        else if( frm->i_type == X264_TYPE_BREF && h->param.i_bframe_pyramid >= X264_B_PYRAMID_NORMAL &&
+            brefs && h->param.i_frame_reference <= (brefs + 3 - h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS) )
         {
             frm->i_type = X264_TYPE_B;
             x264_log( h, X264_LOG_WARNING, "B-ref at frame %d incompatible with B-pyramid %s and %d reference frames\n",
@@ -2183,6 +2250,10 @@ void x264_slicetype_decide( x264_t *h )
                 frm->i_type = X264_TYPE_P;
         }
 
+        if ( h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && (bframes % 2) &&
+            ( frm->i_type == X264_TYPE_AUTO || IS_X264_TYPE_B( frm->i_type ) ) )
+            frm->i_type = X264_TYPE_BREF;
+
         if( frm->i_type == X264_TYPE_BREF )
             brefs++;
 
@@ -2229,17 +2300,28 @@ void x264_slicetype_decide( x264_t *h )
 
             /* We need B-frame costs for row SATDs. */
             p0 = 0;
-            for( b = 1; b <= bframes; b++ )
+            if( h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && bframes == 7 && brefs == 3)
             {
-                if( frames[b]->i_type == X264_TYPE_B )
-                    for( p1 = b; frames[p1]->i_type == X264_TYPE_B; )
-                        p1++;
-                else
-                    p1 = bframes + 1;
-                slicetype_frame_cost( h, &a, frames, p0, p1, b );
-                if( frames[b]->i_type == X264_TYPE_BREF )
-                    p0 = b;
+                slicetype_frame_cost( h, &a, frames, 0, 8, 4 );
+                slicetype_frame_cost( h, &a, frames, 0, 4, 2 );
+                slicetype_frame_cost( h, &a, frames, 0, 2, 1 );
+                slicetype_frame_cost( h, &a, frames, 2, 4, 3 );
+                slicetype_frame_cost( h, &a, frames, 4, 8, 6 );
+                slicetype_frame_cost( h, &a, frames, 4, 6, 5 );
+                slicetype_frame_cost( h, &a, frames, 6, 8, 7 );
             }
+            else
+                for( b = 1; b <= bframes; b++ )
+                {
+                    if( frames[b]->i_type == X264_TYPE_B )
+                        for( p1 = b; frames[p1]->i_type == X264_TYPE_B; )
+                            p1++;
+                    else
+                        p1 = bframes + 1;
+                    slicetype_frame_cost( h, &a, frames, p0, p1, b );
+                    if( frames[b]->i_type == X264_TYPE_BREF )
+                        p0 = b;
+                }
         }
     }
 
@@ -2256,7 +2338,29 @@ void x264_slicetype_decide( x264_t *h )
     int i_coded = h->lookahead->next.list[0]->i_frame;
     if( bframes )
     {
-        if (h->param.i_bframe_adaptive == X264_B_ADAPT_MULTI_BREF && bframes > 2)
+        if( h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && bframes == 7 && brefs == 3)
+        {
+            int mini_idx[8] = { 7, 3, 1, 0, 2, 5, 4, 6 };
+            for( int i = 0; i <= bframes; i++ )
+            {
+                frames[i] = h->lookahead->next.list[mini_idx[i]];
+                frames[i]->i_reordered_pts = h->lookahead->next.list[i]->i_pts;
+            }
+            frames[1]->i_bref_hl = 0;
+            frames[2]->i_bref_hl = 1;
+            frames[5]->i_bref_hl = 1;
+        }
+        else if (h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && bframes == 3 && brefs == 1)
+        {
+            int mini_idx[4] = { 3, 1, 0, 2 };
+            for (int i = 0; i <= bframes; i++)
+            {
+                frames[i] = h->lookahead->next.list[mini_idx[i]];
+                frames[i]->i_reordered_pts = h->lookahead->next.list[i]->i_pts;
+            }
+            frames[1]->i_bref_hl = 0;
+        }
+        else if (h->param.i_bframe_adaptive == X264_B_ADAPT_MULTI_BREF && bframes > 2)
         {
             int coded = 1;
             int next_nonref = 0;

@@ -173,6 +173,9 @@ typedef struct x264_frame
     /* user data */
     void *opaque;
 
+    /* bref layers*/
+    int i_bref_hl;
+
     /* user frame properties */
     uint8_t *mb_info;
     void (*mb_info_free)( void* );

@@ -1073,15 +1073,40 @@ static int validate_parameters( x264_t *h, int b_open )
         h->param.analyse.i_direct_mv_pred = X264_DIRECT_PRED_SPATIAL;
     }
     h->param.i_bframe = x264_clip3( h->param.i_bframe, 0, X264_MIN( X264_BFRAME_MAX, h->param.i_keyint_max-1 ) );
-    h->param.i_bframe_bias = x264_clip3( h->param.i_bframe_bias, -90, 100 );
+    h->param.i_bframe_bias = x264_clip3( h->param.i_bframe_bias, -90, 1000 );
     if( h->param.i_bframe <= 1 )
         h->param.i_bframe_pyramid = X264_B_PYRAMID_NONE;
-    h->param.i_bframe_pyramid = x264_clip3( h->param.i_bframe_pyramid, X264_B_PYRAMID_NONE, X264_B_PYRAMID_NORMAL );
+    h->param.i_bframe_pyramid = x264_clip3( h->param.i_bframe_pyramid, X264_B_PYRAMID_NONE, X264_B_PYRAMID_LAYERS );
     h->param.i_bframe_adaptive = x264_clip3( h->param.i_bframe_adaptive, X264_B_ADAPT_NONE, X264_B_ADAPT_MULTI_BREF );
-    if (h->param.i_bframe_adaptive == X264_B_ADAPT_MULTI_BREF && h->param.i_bframe_pyramid != X264_B_PYRAMID_NORMAL)
+    if (h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS)
+    {
+        if (h->param.i_bframe_adaptive == X264_B_ADAPT_FAST)
+        {
+            x264_log(h, X264_LOG_WARNING, "b-pyramid layers is not supported with b-adapt 1.\n");
+            h->param.i_bframe_adaptive = X264_B_ADAPT_NONE;
+        }
+        else if (h->param.i_bframe_adaptive > X264_B_ADAPT_TRELLIS)
+        {
+            x264_log(h, X264_LOG_WARNING, "b-pyramid layers is not supported with b-adapt > 2.\n");
+            h->param.i_bframe_adaptive = X264_B_ADAPT_TRELLIS;
+        }
+        if (h->param.i_bframe != 7)
+            h->param.i_bframe = 7;
+    }
+    if (h->param.i_bframe_adaptive == X264_B_ADAPT_MULTI_BREF && (h->param.i_bframe_pyramid != X264_B_PYRAMID_NORMAL || h->param.b_intra_refresh))
+    {
         h->param.i_bframe_adaptive = X264_B_ADAPT_AUTO;
+        if (h->param.i_bframe_pyramid != X264_B_PYRAMID_NORMAL)
+            x264_log(h, X264_LOG_WARNING, "b-adapt 4 is not supported without b-pyramid normal.\n");
+        if (h->param.b_intra_refresh)
+            x264_log(h, X264_LOG_WARNING, "b-adapt 4 is not supported with intra-refresh.\n");
+    }
     if (h->param.i_bframe_adaptive == X264_B_ADAPT_AUTO && h->param.i_bframe_pyramid == X264_B_PYRAMID_NONE)
+    {
+        x264_log(h, X264_LOG_WARNING, "b-adapt 3 is not supported with b-pyramid none.\n");
         h->param.i_bframe_adaptive = X264_B_ADAPT_TRELLIS;
+
+    }
     if( !h->param.i_bframe )
     {
         h->param.i_bframe_adaptive = X264_B_ADAPT_NONE;
@@ -1089,6 +1114,20 @@ static int validate_parameters( x264_t *h, int b_open )
         h->param.analyse.i_direct_mv_pred = 0;
         h->param.analyse.b_weighted_bipred = 0;
         h->param.b_open_gop = 0;
+    }
+    if ( h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS )
+    {
+        if (h->param.b_intra_refresh)
+        {
+            x264_log(h, X264_LOG_WARNING, "b-pyramid layers is not supported with intra-refresh.\n");
+            h->param.i_bframe_pyramid = X264_B_PYRAMID_STRICT;
+        }
+        if (h->param.i_frame_reference < 5)
+        {
+            x264_log(h, X264_LOG_WARNING, "b-pyramid layers with 7 B-frames requires 5 references; raising --ref to 5\n");
+            h->param.i_frame_reference = 5;
+        }
+        h->param.i_dpb_size = 6;
     }
     if( h->param.b_intra_refresh && h->param.i_bframe_pyramid == X264_B_PYRAMID_NORMAL )
     {
@@ -1616,7 +1655,7 @@ x264_t *x264_encoder_open( x264_param_t *param, void *api )
     h->frames.i_delay += h->i_thread_frames - 1;
     h->frames.i_delay += h->param.i_sync_lookahead;
     h->frames.i_delay += h->param.b_vfr_input;
-    h->frames.i_bframe_delay = h->param.i_bframe ? (h->param.i_bframe_pyramid ? 2 : 1) : 0;
+    h->frames.i_bframe_delay = h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS ? 3 : (h->param.i_bframe ? (h->param.i_bframe_pyramid ? 2 : 1) : 0);
 
     h->frames.i_max_ref0 = h->param.i_frame_reference;
     h->frames.i_max_ref1 = X264_MIN( h->sps->vui.i_num_reorder_frames, h->param.i_frame_reference );
@@ -2585,17 +2624,16 @@ static inline void reference_hierarchy_reset( x264_t *h )
                         != h->frames.current[i]->i_frame + h->sps->vui.i_num_reorder_frames;
 
     /* This function must handle b-pyramid and clear frames for open-gop */
-    if( h->param.i_bframe_pyramid != X264_B_PYRAMID_STRICT && !b_hasdelayframe && h->frames.i_poc_last_open_gop == -1 )
+    if( h->param.i_bframe_pyramid != X264_B_PYRAMID_STRICT && h->param.i_bframe_pyramid != X264_B_PYRAMID_LAYERS && !b_hasdelayframe && h->frames.i_poc_last_open_gop == -1 )
         return;
 
     /* Remove last BREF. There will never be old BREFs in the
      * dpb during a BREF decode when pyramid == STRICT */
     for( ref = 0; h->frames.reference[ref]; ref++ )
     {
-        if( ( h->param.i_bframe_pyramid == X264_B_PYRAMID_STRICT
-            && h->frames.reference[ref]->i_type == X264_TYPE_BREF )
-            || ( h->frames.reference[ref]->i_poc < h->frames.i_poc_last_open_gop
-            && h->sh.i_type != SLICE_TYPE_B ) )
+        if( ( h->param.i_bframe_pyramid == X264_B_PYRAMID_STRICT && h->frames.reference[ref]->i_type == X264_TYPE_BREF )
+            || ( h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && h->frames.reference[ref]->i_type == X264_TYPE_BREF && h->frames.reference[ref]->i_bref_hl == 1 )
+            || ( h->frames.reference[ref]->i_poc < h->frames.i_poc_last_open_gop && h->sh.i_type != SLICE_TYPE_B ) )
         {
             int diff = h->i_frame_num - h->frames.reference[ref]->i_frame_num;
             h->sh.mmco[h->sh.i_mmco_command_count].i_difference_of_pic_nums = diff;
@@ -3550,6 +3588,8 @@ int     x264_encoder_encode( x264_t *h,
     {
         i_nal_type    = NAL_SLICE;
         i_nal_ref_idc = h->param.i_bframe_pyramid == X264_B_PYRAMID_STRICT ? NAL_PRIORITY_LOW : NAL_PRIORITY_HIGH;
+        if (h->param.i_bframe_pyramid == X264_B_PYRAMID_LAYERS && h->fenc->i_bref_hl == 1)
+            i_nal_ref_idc = NAL_PRIORITY_LOW;
         h->sh.i_type = SLICE_TYPE_B;
         reference_hierarchy_reset( h );
     }

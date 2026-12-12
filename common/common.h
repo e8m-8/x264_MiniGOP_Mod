@@ -400,7 +400,7 @@ struct x264_t
         int     i_bframe_delay;
         int64_t i_bframe_delay_time;
         int64_t i_first_pts;
-        int64_t i_prev_reordered_pts[2];
+        int64_t i_prev_reordered_pts[3];
         int64_t i_largest_pts;
         int64_t i_second_largest_pts;
         int b_have_lowres;  /* Whether 1/2 resolution luma planes are being used */
